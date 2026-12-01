@@ -25,6 +25,7 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
     private var store: Z0LiveStore? = null
     private var resumed = false
     private var autoStart = false
+    private var autoStandby = false
     private var wantsStart = false
     private var wantsStandby = false
     private var permissionInFlight = false
@@ -150,6 +151,14 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
         if (shellStart && gesture != "triple_tap" && Z0LiveStatus.get().active) Z0LiveService.toggleMute(this)
         autoStart = !Z0LiveStatus.get().active && allowStart &&
             ((internal && incoming.getBooleanExtra(EXTRA_START_NOW, false)) || (shellStart && gesture != "triple_tap"))
+        // adb (debug), on an agent display: `--es handoff_origin <origin> --es handoff_profile <name> --ez standby true`.
+        if (BuildConfig.DEBUG && incoming.data == null) {
+            incoming.getStringExtra("handoff_origin")?.let { origin ->
+                runCatching { store!!.handoff(Z0LiveHandoff(origin, incoming.getStringExtra("handoff_profile") ?: "")) }
+                    .onFailure { showMessage(R.string.z0live_handoff_bad_settings) }
+            }
+            autoStandby = allowStart && incoming.getBooleanExtra("standby", false)
+        }
         if (incoming.getBooleanExtra(EXTRA_BAD_LINK, false) || incoming.data != null) {
             autoStart = false
             showMessage(R.string.z0live_pair_invalid)
@@ -169,7 +178,10 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
         resumed = true
         Z0LiveService.noteActivity(this)
         consumePairing()
-        if (autoStart) {
+        if (autoStandby) {
+            autoStandby = false
+            requestStart(true)
+        } else if (autoStart) {
             autoStart = false
             requestStart(false)
         } else if (wantsStart && !permissionInFlight) {
@@ -186,6 +198,7 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
     override fun onStop() {
         wantsStart = false
         autoStart = false
+        autoStandby = false
         Z0LiveStatus.remove(this)
         super.onStop() // Dismiss/background is not an End command.
     }
