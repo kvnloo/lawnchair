@@ -29,11 +29,13 @@ import org.json.JSONObject
  */
 class Z0LiveAccessibilityService : AccessibilityService() {
     private val lock = Object()
+    private val HERMES = "ai.nousresearch.hermes.mobile"
 
     @Volatile private var changeSeq = 0L
 
     @Volatile private var clickSeq = 0L
     private var latest: Captured? = null
+    private var lastWindowPackage: String? = null
     private val observer = Z0LiveStatus.Observer { if (!it.active) clear() }
 
     private class Captured(val screen: Z0LiveScreen, val infos: List<AccessibilityNodeInfo>, val seq: Long, val ms: Double)
@@ -46,6 +48,15 @@ class Z0LiveAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.packageName?.toString() == packageName) return
         val type = event.eventType
+        if (BuildConfig.DEBUG) {
+            val pkg = event.packageName?.toString()
+            if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg != null) {
+                if (lastWindowPackage == HERMES && pkg != HERMES) Z0LiveService.handoffHint()
+                lastWindowPackage = pkg
+            } else if (type == AccessibilityEvent.TYPE_VIEW_CLICKED && pkg == HERMES) {
+                Z0LiveService.handoffHint()
+            }
+        }
         if (type == AccessibilityEvent.TYPE_VIEW_CLICKED || type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) clickSeq++
         changeSeq++
         synchronized(lock) { lock.notifyAll() }

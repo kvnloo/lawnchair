@@ -61,6 +61,9 @@ public final class Z0LiveService extends Service {
     private final java.util.Map<String, String> toolNames = new java.util.HashMap<>();
     private Z0LiveProtocol backend;
     private Z0LivePeer peer;
+    private boolean checkingHandoff, resumedHandoff;
+    private final OkHttpClient handoffClient = http.newBuilder()
+            .callTimeout(2, java.util.concurrent.TimeUnit.SECONDS).retryOnConnectionFailure(false).build();
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
     private boolean running, pendingNetwork, connecting, telemetryBusy, inboxBusy;
@@ -118,6 +121,90 @@ public final class Z0LiveService extends Service {
         Z0LiveGestureChannel.visible(context, true);
     }
     public static void noteInactive(Context context) { Z0LiveGestureChannel.visible(context, false); }
+    static void handoffHint() {
+        Z0LiveService service = current;
+        if (service != null) service.probeHandoff();
+    }
+
+    private void probeHandoff() {
+        if (!BuildConfig.DEBUG || !standby || running || ending || checkingHandoff || closingResources) return;
+        checkingHandoff = true;
+        int id = generation;
+        network.execute(() -> {
+            Z0LiveHandoff settings = null;
+            String callId = null;
+            try {
+                settings = new Z0LiveStore(this).handoff();
+                if (settings != null) {
+                    for (int i = 0; i < 8; i++) {
+                        callId = settings.held(handoffClient);
+                        if (callId != null) break;
+                        Thread.sleep(150);
+                    }
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } catch (IOException | JSONException | RuntimeException rejected) {
+                Log.i("z0live", "Handoff discovery unavailable");
+            }
+            final Z0LiveHandoff config = settings;
+            final String heldId = callId;
+            main.post(() -> {
+                checkingHandoff = false;
+                if (current == this && standby && !running && !ending && !closingResources
+                        && generation == id && heldId != null) resumeHandoff(config, heldId);
+            });
+        });
+    }
+
+    private void resumeHandoff(Z0LiveHandoff config, String heldId) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
+        resumedHandoff = true;
+        running = true;
+        int id = ++generation;
+        sessionId = heldId;
+        audio = new Z0LiveAudioState();
+        caption = "";
+        error = "";
+        status = getString(R.string.z0live_service_connecting);
+        publish();
+        main.postDelayed(connectionTimeout, 12000);
+        peer = new Z0LivePeer(this, main, new Z0LivePeer.Listener() {
+            public void onOffer(String sdp) {
+                network.execute(() -> {
+                    try {
+                        String answer = config.attach(handoffClient, heldId, sdp);
+                        main.post(() -> { if (valid(id) && peer != null) peer.answer(answer); });
+                    } catch (IOException | JSONException | RuntimeException rejected) {
+                        main.post(() -> { if (valid(id)) fail(getString(R.string.z0live_service_sdp_failed)); });
+                    }
+                });
+            }
+            public void onReady() {
+                if (!valid(id) || peer == null) return;
+                if (!requestAudioFocus()) { fail(getString(R.string.z0live_service_audio_start_failed)); return; }
+                peer.send("{\"type\":\"handoff.ready\"}");
+            }
+            public void onEvent(String json) {
+                if (!valid(id)) return;
+                try {
+                    String type = new JSONObject(json).optString("type");
+                    if ("handoff.resumed".equals(type)) {
+                        main.removeCallbacks(connectionTimeout);
+                        audio.setConnected(true);
+                        applyAudio();
+                        status = getString(R.string.z0live_service_listening);
+                        Log.i("z0live", "Handoff resumed " + heldId);
+                        publish();
+                    } else if ("session.closed".equals(type)) {
+                        finishSession("", false);
+                    }
+                } catch (JSONException ignored) { }
+            }
+            public void onError(String message) { if (valid(id)) fail(message); }
+        });
+    }
+
     public static boolean standbyEnabled() { return current != null && current.standby; }
     /** A call is live in this process; its gesture channel heartbeats presence and claims commands. */
     static boolean callRunning() { Z0LiveService service = current; return service != null && service.running; }
@@ -289,7 +376,13 @@ public final class Z0LiveService extends Service {
     }
     private boolean valid(int id) { return running && generation == id; }
     private void mute() {
-        if (!running) return;
+        if (!running || ending) return;
+        if (resumedHandoff) {
+            audio.toggleMute();
+            applyAudio();
+            publish();
+            return;
+        }
         audio.toggleMute();
         turn.inputMuted(!audio.microphoneEnabled());
         if (audio.isMuted()) {
@@ -1004,6 +1097,7 @@ public final class Z0LiveService extends Service {
     private void fail(String message) { finishSession(message, false); }
     private void finishSession(String reason, boolean userEnd) {
         if (ending) return;
+        resumedHandoff = false;
         ending = true;
         // Persist an honest failed receipt before invalidating the session. The claimed inbox
         // identity is already durable, so an interrupted Realtime reply cannot replay on restart.

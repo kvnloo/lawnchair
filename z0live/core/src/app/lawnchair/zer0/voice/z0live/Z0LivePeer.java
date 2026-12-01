@@ -77,6 +77,7 @@ final class Z0LivePeer {
                         public void onWebRtcAudioTrackError(String e) { fail("Voice playback failed"); }
                     }).createAudioDeviceModule();
             device.setMicrophoneMute(true);
+            device.setSpeakerMute(true);
             factory = PeerConnectionFactory.builder().setAudioDeviceModule(device).createPeerConnectionFactory();
             PeerConnection.RTCConfiguration config = new PeerConnection.RTCConfiguration(Collections.emptyList());
             config.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;

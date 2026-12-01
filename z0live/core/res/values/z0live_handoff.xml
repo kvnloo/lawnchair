@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="z0live_handoff_settings">Hermes handoff preview</string>
+    <string name="z0live_handoff_origin">Tailscale HTTPS origin</string>
+    <string name="z0live_handoff_profile">Hermes profile</string>
+    <string name="z0live_handoff_token">Native Hermes token</string>
+    <string name="z0live_handoff_bad_settings">Could not save handoff settings.</string>
+    <string name="z0live_handoff_clear">Clear</string>
+</resources>

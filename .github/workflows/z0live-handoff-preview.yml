@@ -1,0 +1,43 @@
+name: Zero Live handoff preview APK
+
+on:
+  push:
+    branches: [preview/android-handoff-t_5d7305b7]
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    if: github.repository == 'kvnloo/lawnchair'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-37.0'
+      - name: Load existing Zero Live signer
+        env:
+          KEY: ${{ secrets.Z0LIVE_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$KEY"
+          umask 077
+          mkdir -p ~/.android
+          printf '%s' "$KEY" | base64 --decode > ~/.android/debug.keystore
+      - name: Build standalone debug APK
+        run: ./gradlew :z0live-app:assembleDebug --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Zero-Live-handoff-${{ github.sha }}
+          path: z0live/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7

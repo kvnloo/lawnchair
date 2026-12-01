@@ -28,6 +28,21 @@ public final class Z0LiveStore {
         }
     }
 
+    Z0LiveHandoff handoff() {
+        String token = preferences.getString("handoff_token", null);
+        return token == null ? null : new Z0LiveHandoff(preferences.getString("handoff_origin", ""),
+                preferences.getString("handoff_profile", ""), token);
+    }
+
+    void handoff(Z0LiveHandoff settings) {
+        if (settings == null) {
+            commit(preferences.edit().remove("handoff_token").remove("handoff_origin").remove("handoff_profile"));
+        } else {
+            commit(preferences.edit().putString("handoff_token", settings.token)
+                    .putString("handoff_origin", settings.origin.toString()).putString("handoff_profile", settings.profile));
+        }
+    }
+
     public PairingValidation.Pairing pairing() {
         try {
             String backend = preferences.getString("backend", null);
