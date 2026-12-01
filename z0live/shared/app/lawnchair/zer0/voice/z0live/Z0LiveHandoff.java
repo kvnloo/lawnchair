@@ -11,7 +11,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 final class Z0LiveHandoff {
-    private static final String PATH = "/api/audio/voice-live/handoff";
+    private static final String PATH = "/api/audio/voice-live/session";  // with ?handoff=1; the proxy routes it
     private static final MediaType JSON = MediaType.get("application/json");
     final HttpUrl origin;
     final String profile;
@@ -48,7 +48,7 @@ final class Z0LiveHandoff {
     }
 
     private JSONObject call(OkHttpClient http, JSONObject data, boolean left) throws IOException, JSONException {
-        HttpUrl.Builder url = origin.newBuilder().encodedPath(PATH);
+        HttpUrl.Builder url = origin.newBuilder().encodedPath(PATH).addQueryParameter("handoff", "1");
         if (data == null && left) url.addQueryParameter("left", "1");
         Request.Builder request = new Request.Builder().url(url.build()).header("X-Hermes-Profile", profile);
         if (data != null) request.post(RequestBody.create(data.toString(), JSON));
