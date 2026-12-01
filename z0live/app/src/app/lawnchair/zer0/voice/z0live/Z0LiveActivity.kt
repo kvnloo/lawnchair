@@ -218,7 +218,9 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
             return
         }
         if (!standby && Z0LiveStatus.get().active) return
-        if (runCatching { saved.pairing() }.getOrNull() == null) {
+        // Standby for the handoff preview needs no broker pairing: it only waits for a Hermes call to take over.
+        val handoffOnly = standby && BuildConfig.DEBUG && runCatching { saved.handoff() }.getOrNull() != null
+        if (!handoffOnly && runCatching { saved.pairing() }.getOrNull() == null) {
             showMessage(R.string.z0live_pair_first)
             return
         }
