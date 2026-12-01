@@ -15,30 +15,30 @@ final class Z0LiveHandoff {
     private static final MediaType JSON = MediaType.get("application/json");
     final HttpUrl origin;
     final String profile;
-    final String token;
 
-    Z0LiveHandoff(String url, String profile, String token) {
+    /** The Studio identifies this phone by its tailnet login and address, so no Hermes login is stored here. */
+    Z0LiveHandoff(String url, String profile) {
         origin = HttpUrl.get(url);
         if (!origin.isHttps() || !origin.host().endsWith(".ts.net") || !origin.encodedPath().equals("/")
                 || !origin.username().isEmpty() || !origin.password().isEmpty()
                 || origin.query() != null || origin.fragment() != null
-                || !profile.matches("[a-z0-9_-]{1,64}") || !token.matches("[!-~]{1,4096}")) {
-            throw new IllegalArgumentException("Use a Tailscale HTTPS origin, Hermes profile, and native bearer token.");
+                || !profile.matches("[a-z0-9_-]{1,64}")) {
+            throw new IllegalArgumentException("Use a Tailscale HTTPS origin and Hermes profile.");
         }
         this.profile = profile;
-        this.token = token;
     }
 
-    String held(OkHttpClient http) throws IOException, JSONException {
-        JSONObject response = call(http, null);
+    /** left: the phone moved away from the Hermes app, so a muted but connected call may be taken over. */
+    String held(OkHttpClient http, boolean left) throws IOException, JSONException {
+        JSONObject response = call(http, null, left);
         if (response == null) return null;
         String id = response.getJSONObject("session").getString("id");
         if (!id.matches("hermes-subscription-[a-f0-9]{32}")) throw new IOException("Invalid held call ID");
         return id;
     }
 
-    String attach(OkHttpClient http, String id, String sdp) throws IOException, JSONException {
-        JSONObject response = call(http, Z0LiveService.object("id", id, "sdp", sdp));
+    String attach(OkHttpClient http, String id, String sdp, boolean left) throws IOException, JSONException {
+        JSONObject response = call(http, Z0LiveService.object("id", id, "sdp", sdp).put("left", left), left);
         if (response == null || !id.equals(response.getJSONObject("session").getString("id"))) {
             throw new IOException("Original call is unavailable");
         }
@@ -47,9 +47,10 @@ final class Z0LiveHandoff {
         return transport.getString("sdp");
     }
 
-    private JSONObject call(OkHttpClient http, JSONObject data) throws IOException, JSONException {
-        Request.Builder request = new Request.Builder().url(origin.newBuilder().encodedPath(PATH).build())
-                .header("Authorization", "Bearer " + token).header("X-Hermes-Profile", profile);
+    private JSONObject call(OkHttpClient http, JSONObject data, boolean left) throws IOException, JSONException {
+        HttpUrl.Builder url = origin.newBuilder().encodedPath(PATH);
+        if (data == null && left) url.addQueryParameter("left", "1");
+        Request.Builder request = new Request.Builder().url(url.build()).header("X-Hermes-Profile", profile);
         if (data != null) request.post(RequestBody.create(data.toString(), JSON));
         try (Response response = http.newCall(request.build()).execute()) {
             if (response.code() == 404) return null;

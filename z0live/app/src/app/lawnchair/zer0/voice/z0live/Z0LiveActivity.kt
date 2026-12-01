@@ -110,29 +110,20 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
         val storage = store ?: return
         val origin = EditText(this).apply { setHint(R.string.z0live_handoff_origin) }
         val profile = EditText(this).apply { setHint(R.string.z0live_handoff_profile) }
-        val token = EditText(this).apply {
-            setHint(R.string.z0live_handoff_token)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
         val inputs = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(origin)
             addView(profile)
-            addView(token)
         }
         AlertDialog.Builder(this).setTitle(R.string.z0live_handoff_settings).setView(inputs)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 runCatching {
-                    storage.handoff(Z0LiveHandoff(origin.text.toString(), profile.text.toString(), token.text.toString()))
+                    storage.handoff(Z0LiveHandoff(origin.text.toString(), profile.text.toString()))
                 }.onFailure { showMessage(R.string.z0live_handoff_bad_settings) }
-                token.text.clear()
             }
             .setNeutralButton(R.string.z0live_handoff_clear) { _, _ -> storage.handoff(null) }
             .setNegativeButton(android.R.string.cancel, null)
-            .create().apply {
-                window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                show()
-            }
+            .show()
     }
 
     private fun button(label: Int, onClick: () -> Unit) = Button(this).apply {

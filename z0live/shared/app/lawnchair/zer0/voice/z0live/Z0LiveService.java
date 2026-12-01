@@ -62,6 +62,7 @@ public final class Z0LiveService extends Service {
     private Z0LiveProtocol backend;
     private Z0LivePeer peer;
     private boolean checkingHandoff, resumedHandoff;
+    private volatile boolean handoffLeft;
     private final OkHttpClient handoffClient = http.newBuilder()
             .callTimeout(2, java.util.concurrent.TimeUnit.SECONDS).retryOnConnectionFailure(false).build();
     private AudioManager audioManager;
@@ -121,14 +122,17 @@ public final class Z0LiveService extends Service {
         Z0LiveGestureChannel.visible(context, true);
     }
     public static void noteInactive(Context context) { Z0LiveGestureChannel.visible(context, false); }
-    static void handoffHint() {
+    /** left: the phone moved off the Hermes app (Home). A click inside it (X) only finds a call it closed. */
+    static void handoffHint(boolean left) {
         Z0LiveService service = current;
-        if (service != null) service.probeHandoff();
+        if (service != null) service.main.post(() -> service.probeHandoff(left));
     }
 
-    private void probeHandoff() {
+    private void probeHandoff(boolean left) {
+        if (left) handoffLeft = true;  // an in-flight probe picks this up on its next poll
         if (!BuildConfig.DEBUG || !standby || running || ending || checkingHandoff || closingResources) return;
         checkingHandoff = true;
+        handoffLeft = left;
         int id = generation;
         network.execute(() -> {
             Z0LiveHandoff settings = null;
@@ -137,7 +141,7 @@ public final class Z0LiveService extends Service {
                 settings = new Z0LiveStore(this).handoff();
                 if (settings != null) {
                     for (int i = 0; i < 8; i++) {
-                        callId = settings.held(handoffClient);
+                        callId = settings.held(handoffClient, handoffLeft);
                         if (callId != null) break;
                         Thread.sleep(150);
                     }
@@ -149,15 +153,16 @@ public final class Z0LiveService extends Service {
             }
             final Z0LiveHandoff config = settings;
             final String heldId = callId;
+            final boolean leftHermes = handoffLeft;
             main.post(() -> {
                 checkingHandoff = false;
                 if (current == this && standby && !running && !ending && !closingResources
-                        && generation == id && heldId != null) resumeHandoff(config, heldId);
+                        && generation == id && heldId != null) resumeHandoff(config, heldId, leftHermes);
             });
         });
     }
 
-    private void resumeHandoff(Z0LiveHandoff config, String heldId) {
+    private void resumeHandoff(Z0LiveHandoff config, String heldId, boolean left) {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
         resumedHandoff = true;
         running = true;
@@ -173,7 +178,7 @@ public final class Z0LiveService extends Service {
             public void onOffer(String sdp) {
                 network.execute(() -> {
                     try {
-                        String answer = config.attach(handoffClient, heldId, sdp);
+                        String answer = config.attach(handoffClient, heldId, sdp, left);
                         main.post(() -> { if (valid(id) && peer != null) peer.answer(answer); });
                     } catch (IOException | JSONException | RuntimeException rejected) {
                         main.post(() -> { if (valid(id)) fail(getString(R.string.z0live_service_sdp_failed)); });

@@ -51,10 +51,10 @@ class Z0LiveAccessibilityService : AccessibilityService() {
         if (BuildConfig.DEBUG) {
             val pkg = event.packageName?.toString()
             if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg != null) {
-                if (lastWindowPackage == HERMES && pkg != HERMES) Z0LiveService.handoffHint()
+                if (lastWindowPackage == HERMES && pkg != HERMES) Z0LiveService.handoffHint(true)
                 lastWindowPackage = pkg
             } else if (type == AccessibilityEvent.TYPE_VIEW_CLICKED && pkg == HERMES) {
-                Z0LiveService.handoffHint()
+                Z0LiveService.handoffHint(false)
             }
         }
         if (type == AccessibilityEvent.TYPE_VIEW_CLICKED || type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) clickSeq++
