@@ -2,7 +2,8 @@ name: Zero Live handoff preview APK
 
 on:
   push:
-    branches: [preview/android-handoff-t_5d7305b7]
+    branches: [preview/android-handoff-t_5d7305b7, preview/android-handoff-t_5d7305b7-v2]
+  workflow_dispatch:
 
 permissions:
   contents: read
