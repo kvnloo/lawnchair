@@ -17,6 +17,8 @@
     <queries>
         <package android:name="com.tailscale.ipn" />
         <package android:name="com.noop.whoop.debug" />
+        <package android:name="com.t3tools.t3code.z0live" />
+        <package android:name="com.t3tools.t3code" />
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <intent><action android:name="android.service.voice.VoiceInteractionService" /></intent>
         <intent><action android:name="android.intent.action.ASSIST" /></intent>
@@ -36,6 +38,7 @@
         <!-- Calls never appear in Recents (an owner quick-switch once landed in one): own task, excluded. -->
         <activity android:name="app.lawnchair.zer0.voice.z0live.Z0LiveActivity"
             android:exported="true" android:launchMode="singleTop" android:label="@string/z0live_title"
+            android:theme="@style/Theme.Z0Live.FloatingOrb"
             android:showWhenLocked="true" android:turnScreenOn="true"
             android:taskAffinity="app.zer0.z0live.call" android:excludeFromRecents="true">
             <intent-filter>
@@ -86,6 +89,12 @@
         </service>
         <receiver android:name="app.lawnchair.zer0.voice.z0live.Z0LiveControlProbe"
             android:exported="true" android:permission="android.permission.DUMP" />
+        <receiver android:name="app.lawnchair.zer0.voice.z0live.Z0LiveOrbConfigReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="z0live.action.SET_ORB_CONFIG" />
+            </intent-filter>
+        </receiver>
         <service android:name="app.lawnchair.zer0.voice.z0live.Z0LiveTile"
             android:exported="true" android:icon="@drawable/z0live_mic"
             android:label="@string/z0live_title" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">

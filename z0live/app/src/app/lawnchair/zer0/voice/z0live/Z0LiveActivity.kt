@@ -7,7 +7,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Typeface
+import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -15,20 +15,35 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
+import android.text.TextUtils
 import android.util.TypedValue
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
+import kotlin.math.abs
 
 /**
- * Standalone z0live companion controls: live session controls, always-on assistant readiness
- * (Default Assistant role, Standby, battery/Freecess exemption), assistant switcher, and pairing.
- * Preserves all security contracts: FLAG_SECURE, validated single-use pairing with confirmation,
- * excluded from Recents, and only a resumed, permission-granted Activity may start the microphone.
+ * Pure floating Orbitals orb overlay for app.zer0.z0live.
+ * No full-screen chrome: just a translucent, draggable orb driven by @kvnloo/orbitals
+ * (dist/orb-stage.html) and live-configurable from the Elements app via z0live.action.SET_ORB_CONFIG.
+ *
+ * Gestures on the orb:
+ * - Single tap: start voice (if idle) or toggle mute (if active)
+ * - Double tap: end session and dismiss overlay
+ * - Drag: reposition orb anywhere on screen (persisted)
+ * - Long press: compact menu (Configure in Elements, Switch default assistant, Standby, Pair)
+ * - Tap outside orb: dismiss overlay without ending an active call
  */
 class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
     private var store: Z0LiveStore? = null
@@ -37,20 +52,16 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
     private var wantsStart = false
     private var wantsStandby = false
     private var permissionInFlight = false
+    private var stageLoaded = false
     private var lastSnapshot: Z0LiveStatus.Snapshot = Z0LiveStatus.get()
+    private var orbConfig: Z0LiveOrbConfig = Z0LiveOrbConfig.defaults()
+    private var pendingNotice: String = ""
 
-    private lateinit var status: TextView
-    private lateinit var backendLabel: TextView
-    private lateinit var start: TextView
-    private lateinit var mute: TextView
-    private lateinit var end: TextView
-    private lateinit var standbyOnBtn: TextView
-    private lateinit var standbyOffBtn: TextView
-    private lateinit var readinessText: TextView
-    private lateinit var defaultAssistantBtn: TextView
-    private lateinit var batteryBtn: TextView
-    private lateinit var activeAssistantLabel: TextView
-    private lateinit var otherAssistantsContainer: LinearLayout
+    private lateinit var rootFrame: FrameLayout
+    private lateinit var orbCluster: LinearLayout
+    private lateinit var orbFrame: FrameLayout
+    private lateinit var orbWebView: WebView
+    private lateinit var captionPill: TextView
 
     /** Exported no-history trampoline; untrusted links can never authorize microphone startup. */
     class LinkActivity : Activity() {
@@ -83,145 +94,204 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
         }
     }
 
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.setBackgroundDrawableResource(android.R.color.transparent)
         store = runCatching { Z0LiveStore(this) }.getOrNull()
+        orbConfig = Z0LiveOrbConfigReceiver.load(this)
 
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(0xFF0B0D12.toInt())
-            isFillViewport = true
+        rootFrame = FrameLayout(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnClickListener { finish() }
         }
-        val root = LinearLayout(this).apply {
+
+        orbCluster = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(44), dp(20), dp(32))
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(Color.TRANSPARENT)
         }
 
-        root.addView(TextView(this).apply {
-            text = getString(R.string.z0live_title)
-            setTextColor(0xFFF9FAFB.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
-            typeface = Typeface.DEFAULT_BOLD
-        })
-        backendLabel = TextView(this).apply {
-            setTextColor(0xFF9CA3AF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(0, dp(4), 0, dp(18))
+        val orbPx = dp(orbConfig.sizeDp)
+        orbFrame = FrameLayout(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
         }
-        root.addView(backendLabel)
 
-        // --- 1. Voice Session Card ---
-        val sessionCard = makeCard()
-        sessionCard.addView(sectionTitle(getString(R.string.z0live_voice)))
-        status = TextView(this).apply {
-            setTextColor(0xFFE5E7EB.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setLineSpacing(dp(4).toFloat(), 1f)
-            setPadding(0, dp(8), 0, dp(14))
+        orbWebView = WebView(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = false
+                allowFileAccess = false
+                allowContentAccess = false
+                cacheMode = WebSettings.LOAD_NO_CACHE
+                blockNetworkLoads = true
+            }
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    stageLoaded = true
+                    pushOrbStageConfig(orbConfig)
+                    pushOrbStagePhase(lastSnapshot)
+                }
+            }
         }
-        sessionCard.addView(status)
+        orbFrame.addView(
+            orbWebView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
+        )
 
-        val callRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        start = pillButton(getString(R.string.z0live_start), 0xFF38BDF8.toInt(), 0xFF05131B.toInt()) {
-            requestStart(false)
-        }
-        mute = pillButton(getString(R.string.z0live_mute), 0xFF1F2430.toInt(), 0xFFE5E7EB.toInt()) {
-            Z0LiveService.toggleMute(this)
-        }
-        end = pillButton(getString(R.string.z0live_end), 0xFF3B1D24.toInt(), 0xFFFCA5A5.toInt()) {
-            Z0LiveService.end(this)
-        }
-        callRow.addView(start, weightedLp(endMarginDp = 8))
-        callRow.addView(mute, weightedLp(endMarginDp = 8))
-        callRow.addView(end, weightedLp(endMarginDp = 0))
-        sessionCard.addView(callRow)
-        root.addView(sessionCard, cardLp())
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        var dragStartRawX = 0f
+        var dragStartRawY = 0f
+        var clusterStartX = 0f
+        var clusterStartY = 0f
+        var dragging = false
 
-        // --- 2. Always-On Assistant Card ---
-        val alwaysOnCard = makeCard()
-        alwaysOnCard.addView(sectionTitle(getString(R.string.z0live_always_on_heading)))
-        readinessText = TextView(this).apply {
-            setTextColor(0xFFE5E7EB.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setLineSpacing(dp(5).toFloat(), 1f)
-            setPadding(0, dp(8), 0, dp(12))
-        }
-        alwaysOnCard.addView(readinessText)
+        val detector = GestureDetector(
+            this,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent): Boolean = true
+                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                    if (lastSnapshot.active) {
+                        Z0LiveService.toggleMute(this@Z0LiveActivity)
+                    } else {
+                        requestStart(false)
+                    }
+                    return true
+                }
 
-        val standbyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        standbyOnBtn = pillButton(getString(R.string.z0live_standby_on), 0xFF818CF8.toInt(), 0xFF0B0A1F.toInt()) {
-            requestStart(true)
-        }
-        standbyOffBtn = pillButton(getString(R.string.z0live_standby_off), 0xFF1F2430.toInt(), 0xFFE5E7EB.toInt()) {
-            Z0LiveService.off(this@Z0LiveActivity)
-            refreshReadiness()
-        }
-        standbyRow.addView(standbyOnBtn, weightedLp(endMarginDp = 8))
-        standbyRow.addView(standbyOffBtn, weightedLp(endMarginDp = 0))
-        alwaysOnCard.addView(standbyRow)
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    if (lastSnapshot.active) Z0LiveService.end(this@Z0LiveActivity)
+                    finish()
+                    return true
+                }
 
-        batteryBtn = pillButton(getString(R.string.z0live_allow_battery), 0xFF2B2416.toInt(), 0xFFFCD34D.toInt()) {
-            requestIgnoreBatteryOptimizations()
-        }
-        alwaysOnCard.addView(batteryBtn, stackedBtnLp())
-        root.addView(alwaysOnCard, cardLp())
-
-        // --- 3. Switch Default Assistant Card ---
-        val switcherCard = makeCard()
-        switcherCard.addView(sectionTitle(getString(R.string.z0live_other_assistants)))
-        activeAssistantLabel = TextView(this).apply {
-            setTextColor(0xFF9CA3AF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(0, dp(6), 0, dp(12))
-        }
-        switcherCard.addView(activeAssistantLabel)
-
-        defaultAssistantBtn = pillButton(
-            getString(R.string.z0live_default_assistant),
-            0xFF1F2937.toInt(),
-            0xFF38BDF8.toInt(),
-        ) {
-            Z0LiveAssistants.openDefaultSetting(this)
-        }
-        switcherCard.addView(defaultAssistantBtn)
-
-        otherAssistantsContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(10), 0, 0)
-        }
-        switcherCard.addView(otherAssistantsContainer)
-        root.addView(switcherCard, cardLp())
-
-        // --- 4. Pairing Card ---
-        val pairCard = makeCard()
-        pairCard.addView(sectionTitle(getString(R.string.z0live_pairing)))
-        val link = EditText(this).apply {
-            hint = getString(R.string.z0live_pair_hint)
-            setHintTextColor(0xFF6B7280.toInt())
-            setTextColor(0xFFF3F4F6.toInt())
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = pillBg(0xFF0E1118.toInt(), strokeColor = 0xFF262D3D.toInt())
-        }
-        pairCard.addView(link, stackedBtnLp())
-        pairCard.addView(
-            pillButton(getString(R.string.z0live_pair_review), 0xFF1F2430.toInt(), 0xFFE5E7EB.toInt()) {
-                val text = link.text.toString()
-                link.setText("")
-                try {
-                    pendingPairing.offer(text)
-                    consumePairing()
-                } catch (_: IllegalArgumentException) {
-                    showMessage(R.string.z0live_pair_invalid)
+                override fun onLongPress(e: MotionEvent) {
+                    if (!dragging) showOrbMenu()
                 }
             },
-            stackedBtnLp(),
         )
-        root.addView(pairCard, cardLp())
 
-        scroll.addView(root)
-        setContentView(scroll)
+        val touchOverlay = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnTouchListener { _, ev ->
+                detector.onTouchEvent(ev)
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        dragStartRawX = ev.rawX
+                        dragStartRawY = ev.rawY
+                        clusterStartX = orbCluster.x
+                        clusterStartY = orbCluster.y
+                        dragging = false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = ev.rawX - dragStartRawX
+                        val dy = ev.rawY - dragStartRawY
+                        if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                            dragging = true
+                        }
+                        if (dragging) {
+                            val maxX = (rootFrame.width - orbCluster.width).coerceAtLeast(0).toFloat()
+                            val maxY = (rootFrame.height - orbCluster.height).coerceAtLeast(0).toFloat()
+                            orbCluster.x = (clusterStartX + dx).coerceIn(0f, maxX)
+                            orbCluster.y = (clusterStartY + dy).coerceIn(0f, maxY)
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (dragging) {
+                            Z0LiveOrbConfigReceiver.savePosition(this@Z0LiveActivity, orbCluster.x, orbCluster.y)
+                            dragging = false
+                        }
+                    }
+                }
+                true
+            }
+        }
+        orbFrame.addView(
+            touchOverlay,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
+        )
+
+        orbCluster.addView(orbFrame, LinearLayout.LayoutParams(orbPx, orbPx))
+
+        captionPill = TextView(this).apply {
+            setTextColor(0xFFF3F4F6.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.CENTER
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            maxWidth = dp(260)
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            background = GradientDrawable().apply {
+                setColor(0xCC0B0D12.toInt())
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), 0x44FFFFFF)
+            }
+            visibility = View.GONE
+        }
+        val pillLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(6) }
+        orbCluster.addView(captionPill, pillLp)
+
+        val clusterLp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+        ).apply { bottomMargin = dp(84) }
+        rootFrame.addView(orbCluster, clusterLp)
+
+        setContentView(rootFrame)
+
+        rootFrame.post {
+            val saved = Z0LiveOrbConfigReceiver.loadPosition(this)
+            if (saved != null) {
+                val maxX = (rootFrame.width - orbCluster.width).coerceAtLeast(0).toFloat()
+                val maxY = (rootFrame.height - orbCluster.height).coerceAtLeast(0).toFloat()
+                orbCluster.x = saved.first.coerceIn(0f, maxX)
+                orbCluster.y = saved.second.coerceIn(0f, maxY)
+            }
+        }
+
+        loadStageHtml()
         captureIntent(intent, savedInstanceState == null)
+    }
+
+    private fun loadStageHtml() {
+        val raw = runCatching {
+            assets.open("orb-stage.html").bufferedReader().use { it.readText() }
+        }.getOrNull() ?: return
+        val initScript = "<script>window.__Z0_ORB_INIT__=${orbConfig.toStageConfigJson()};</script>"
+        val injected = raw.replace("<script>", "$initScript<script>")
+        orbWebView.loadDataWithBaseURL("about:blank", injected, "text/html", "utf-8", null)
+    }
+
+    private fun applyOrbConfig(next: Z0LiveOrbConfig) {
+        orbConfig = next
+        val px = dp(next.sizeDp)
+        orbFrame.layoutParams = LinearLayout.LayoutParams(px, px)
+        pushOrbStageConfig(next)
+    }
+
+    private fun pushOrbStageConfig(cfg: Z0LiveOrbConfig) {
+        if (!stageLoaded) return
+        orbWebView.evaluateJavascript("window.Z0Orb&&window.Z0Orb.setConfig(${cfg.toStageConfigJson()});", null)
+    }
+
+    private fun pushOrbStagePhase(snapshot: Z0LiveStatus.Snapshot) {
+        if (!stageLoaded) return
+        val phase = Z0LiveOrbConfig.mapVoicePhase(snapshot.status, snapshot.active, snapshot.muted, snapshot.error)
+        val level = if (phase == "speaking") 0.65f else if (phase == "listening") 0.3f else 0.0f
+        orbWebView.evaluateJavascript("window.Z0Orb&&window.Z0Orb.setState('$phase')&&window.Z0Orb.setLevel($level);", null)
+        orbFrame.alpha = if (snapshot.muted && snapshot.active) 0.55f else 1.0f
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -255,13 +325,17 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
     override fun onStart() {
         super.onStart()
         Z0LiveStatus.observe(this)
+        Z0LiveOrbConfigReceiver.listener = { cfg -> runOnUiThread { applyOrbConfig(cfg) } }
+        val latest = Z0LiveOrbConfigReceiver.load(this)
+        if (latest.toStageConfigJson() != orbConfig.toStageConfigJson()) {
+            applyOrbConfig(latest)
+        }
     }
 
     override fun onResume() {
         super.onResume()
         resumed = true
         Z0LiveService.noteActivity(this)
-        refreshReadiness()
         consumePairing()
         if (autoStart) {
             autoStart = false
@@ -280,79 +354,118 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
     override fun onStop() {
         wantsStart = false
         autoStart = false
+        Z0LiveOrbConfigReceiver.listener = null
         Z0LiveStatus.remove(this)
         super.onStop() // Dismiss/background is not an End command.
     }
 
-    override fun onChanged(value: Z0LiveStatus.Snapshot) {
-        lastSnapshot = value
-        val text = listOf(value.status, value.caption, value.error).filter { it.isNotBlank() }.joinToString("\n")
-        status.text = text.ifEmpty { getString(R.string.z0live_ready) }
-        setButtonEnabled(start, !value.active)
-        setButtonEnabled(mute, value.active)
-        setButtonEnabled(end, value.active)
-        mute.text = getString(if (value.muted) R.string.z0live_unmute else R.string.z0live_mute)
-        refreshReadiness()
+    override fun onDestroy() {
+        orbWebView.destroy()
+        super.onDestroy()
     }
 
-    private fun refreshReadiness() {
-        val pairing = runCatching { store?.pairing() }.getOrNull()
-        val host = pairing?.let { Uri.parse(it.backendUrl).host }.orEmpty()
-        backendLabel.text = if (host.isNotEmpty()) {
-            getString(R.string.z0live_paired_backend, host)
-        } else {
-            getString(R.string.z0live_pair_first)
+    override fun onChanged(value: Z0LiveStatus.Snapshot) {
+        lastSnapshot = value
+        pushOrbStagePhase(value)
+        val text = when {
+            value.error.isNotBlank() -> value.error
+            value.caption.isNotBlank() -> value.caption
+            pendingNotice.isNotBlank() -> pendingNotice
+            value.active && value.muted -> "Muted · tap orb to unmute"
+            value.active && value.status.isNotBlank() -> value.status
+            else -> ""
         }
+        if (text.isBlank()) {
+            captionPill.visibility = View.GONE
+        } else {
+            captionPill.text = text
+            captionPill.visibility = View.VISIBLE
+        }
+    }
 
-        val isDefault = Z0LiveAssistantService.isDefaultAssistant(this)
-        val hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val optedIn = Z0LiveService.gesturesOptedIn(this)
-        val standbyLive = Z0LiveService.standbyEnabled()
+    private fun showOrbMenu() {
+        val standbyOn = Z0LiveService.standbyEnabled() || Z0LiveService.gesturesOptedIn(this)
         val pm = getSystemService(PowerManager::class.java)
         val batteryUnrestricted = pm?.isIgnoringBatteryOptimizations(packageName) == true
-
-        readinessText.text = buildString {
-            append(if (isDefault) "✓  Default Assistant: z0live\n" else "✗  Default Assistant: not z0live\n")
-            append(
-                when {
-                    standbyLive -> "✓  Always-on Standby: active\n"
-                    optedIn -> "●  Always-on Standby: armed (resumes on gesture)\n"
-                    else -> "○  Always-on Standby: off\n"
-                },
-            )
-            append(if (batteryUnrestricted) "✓  Battery / Freecess: unrestricted\n" else "✗  Battery / Freecess: restricted\n")
-            append(if (hasMic) "✓  Microphone: granted" else "✗  Microphone: required")
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        actions += "Configure orb in Elements" to { openElementsOrbConfig() }
+        actions += "Cycle orb (${orbConfig.orb} · ${orbConfig.theme})" to { cycleOrbStyleLocally() }
+        actions += "Switch default assistant" to { Z0LiveAssistants.openDefaultSetting(this) }
+        actions += (if (standbyOn) "Always-on Standby: ON (turn off)" else "Enable always-on Standby") to {
+            if (standbyOn) Z0LiveService.off(this) else requestStart(true)
         }
+        if (!batteryUnrestricted) {
+            actions += getString(R.string.z0live_allow_battery) to { requestIgnoreBatteryOptimizations() }
+        }
+        actions += "Pair backend" to { showPairingDialog() }
+        if (lastSnapshot.active) {
+            actions += getString(R.string.z0live_end) to {
+                Z0LiveService.end(this)
+                finish()
+            }
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(getString(R.string.z0live_title))
+            .setItems(actions.map { it.first }.toTypedArray()) { _, which -> actions[which].second() }
+            .show()
+    }
 
-        batteryBtn.visibility = if (batteryUnrestricted) View.GONE else View.VISIBLE
-        defaultAssistantBtn.text = getString(
-            if (isDefault) R.string.z0live_default_assistant else R.string.z0live_set_default_assistant,
-        )
-
-        val currentPkg = Z0LiveAssistants.currentDefaultPackage(this)
-        val currentName = currentPkg?.let { Z0LiveAssistants.labelForPackage(this, it) } ?: "None"
-        activeAssistantLabel.text = "Current system default: $currentName"
-
-        otherAssistantsContainer.removeAllViews()
-        for (other in Z0LiveAssistants.others(this)) {
-            val chip = pillButton(other.label, 0xFF1C212D.toInt(), 0xFFE5E7EB.toInt()) {
-                if (lastSnapshot.active) {
-                    wantsStart = false
-                    autoStart = false
-                    Z0LiveService.end(this@Z0LiveActivity)
-                }
-                if (Z0LiveAssistants.open(this@Z0LiveActivity, other.pkg)) {
+    private fun openElementsOrbConfig() {
+        val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse("t3code://settings/orb"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        for (pkg in ELEMENTS_PACKAGES) {
+            try {
+                startActivity(Intent(deepLink).setPackage(pkg))
+                finish()
+                return
+            } catch (_: RuntimeException) {
+            }
+            val launch = packageManager.getLaunchIntentForPackage(pkg)
+                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (launch != null) {
+                try {
+                    startActivity(launch)
                     finish()
-                } else {
-                    showMessage(R.string.z0live_assistant_failed)
+                    return
+                } catch (_: RuntimeException) {
                 }
             }
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(6) }
-            otherAssistantsContainer.addView(chip, lp)
         }
+        cycleOrbStyleLocally()
+    }
+
+    private fun cycleOrbStyleLocally() {
+        val orbs = Z0LiveOrbConfig.VALID_ORBS.toList()
+        val nextOrb = orbs[(orbs.indexOf(orbConfig.orb) + 1) % orbs.size]
+        val nextTheme = when (nextOrb) {
+            "jarvis-orb" -> "jarvis"
+            "ice-orb" -> "canvas"
+            else -> "talk"
+        }
+        val next = Z0LiveOrbConfig.normalize(nextOrb, nextTheme, orbConfig.sizeDp, false)
+        Z0LiveOrbConfigReceiver.save(this, next)
+        applyOrbConfig(next)
+    }
+
+    private fun showPairingDialog() {
+        val input = EditText(this).apply {
+            hint = getString(R.string.z0live_pair_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(R.string.z0live_pairing)
+            .setView(input)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.z0live_pair_review) { _, _ ->
+                val text = input.text.toString()
+                try {
+                    pendingPairing.offer(text)
+                    consumePairing()
+                } catch (_: IllegalArgumentException) {
+                    showMessage(R.string.z0live_pair_invalid)
+                }
+            }
+            .show()
     }
 
     @SuppressLint("BatteryLife")
@@ -404,7 +517,7 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
         wantsStart = false
         try {
             if (wantsStandby) Z0LiveService.standby(this) else Z0LiveService.start(this)
-            refreshReadiness()
+            pendingNotice = ""
         } catch (_: RuntimeException) {
             showMessage(R.string.z0live_start_failed)
         }
@@ -421,7 +534,7 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
             showMessage(R.string.z0live_mic_required)
             return
         }
-        continueStart() // Notifications are optional; the call still starts without them.
+        continueStart()
     }
 
     private fun consumePairing() {
@@ -430,7 +543,7 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
         val saved = store ?: return showMessage(R.string.z0live_storage_error)
         autoStart = false
         wantsStart = false
-        AlertDialog.Builder(this)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(R.string.z0live_pair_confirm)
             .setMessage(Uri.parse(value.backendUrl).host.orEmpty())
             .setNegativeButton(android.R.string.cancel, null)
@@ -439,7 +552,6 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
                 try {
                     saved.pair(value)
                     showMessage(R.string.z0live_pair_saved)
-                    refreshReadiness()
                 } catch (_: RuntimeException) {
                     showMessage(R.string.z0live_save_error)
                 }
@@ -448,59 +560,12 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
     }
 
     private fun showMessage(message: Int) {
-        if (::status.isInitialized) status.text = getString(message)
+        pendingNotice = getString(message)
+        if (::captionPill.isInitialized) {
+            captionPill.text = pendingNotice
+            captionPill.visibility = View.VISIBLE
+        }
     }
-
-    private fun makeCard() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(14), dp(16), dp(14))
-        background = pillBg(0xFF151922.toInt(), radiusDp = 16, strokeColor = 0xFF262D3D.toInt())
-    }
-
-    private fun sectionTitle(label: String) = TextView(this).apply {
-        text = label
-        setTextColor(0xFFF3F4F6.toInt())
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        typeface = Typeface.DEFAULT_BOLD
-    }
-
-    private fun pillButton(label: String, bgColor: Int, fgColor: Int, onClick: () -> Unit) = TextView(this).apply {
-        text = label
-        setTextColor(fgColor)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        typeface = Typeface.DEFAULT_BOLD
-        gravity = Gravity.CENTER
-        setPadding(dp(12), dp(11), dp(12), dp(11))
-        background = pillBg(bgColor)
-        setOnClickListener { onClick() }
-    }
-
-    private fun setButtonEnabled(view: TextView, enabled: Boolean) {
-        view.isEnabled = enabled
-        view.alpha = if (enabled) 1f else 0.42f
-    }
-
-    private fun pillBg(color: Int, radiusDp: Int = 12, strokeColor: Int = 0) = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = dp(radiusDp).toFloat()
-        if (strokeColor != 0) setStroke(dp(1), strokeColor)
-    }
-
-    private fun cardLp() = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-    ).apply { bottomMargin = dp(14) }
-
-    private fun stackedBtnLp() = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-    ).apply { topMargin = dp(8) }
-
-    private fun weightedLp(endMarginDp: Int) = LinearLayout.LayoutParams(
-        0,
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-        1f,
-    ).apply { marginEnd = dp(endMarginDp) }
 
     private fun dp(value: Int): Int = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_DIP,
@@ -513,6 +578,7 @@ class Z0LiveActivity : Activity(), Z0LiveStatus.Observer {
         private const val EXTRA_START_NOW = "app.lawnchair.zer0.voice.z0live.START_NOW"
         private const val EXTRA_BAD_LINK = "app.lawnchair.zer0.voice.z0live.BAD_LINK"
         private const val PERMISSION_REQUEST = 301
+        private val ELEMENTS_PACKAGES = listOf("com.t3tools.t3code.z0live", "com.t3tools.t3code")
         private val pendingPairing = PendingPairing()
 
         @JvmStatic
