@@ -7,6 +7,9 @@
     <string translatable="false" name="z0live_oura_setup">Oura ring setup (NOOP)</string>
     <string translatable="false" name="z0live_oura_missing">Install the NOOP Oura APK first.</string>
     <string translatable="false" name="z0live_other_assistants">Use another assistant</string>
-    <string translatable="false" name="z0live_default_assistant">Change default</string>
+    <string translatable="false" name="z0live_default_assistant">Switch default assistant</string>
     <string translatable="false" name="z0live_assistant_failed">That assistant didn\'t open.</string>
+    <string translatable="false" name="z0live_always_on_heading">Always-on assistant</string>
+    <string translatable="false" name="z0live_allow_battery">Disable battery freezing</string>
+    <string translatable="false" name="z0live_set_default_assistant">Set z0live as default assistant</string>
 </resources>

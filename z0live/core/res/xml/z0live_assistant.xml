@@ -4,4 +4,4 @@
     android:recognitionService="app.lawnchair.zer0.voice.z0live.Z0LiveRecognitionService"
     android:settingsActivity="app.lawnchair.zer0.voice.z0live.Z0LiveActivity"
     android:supportsAssist="true" android:supportsLocalInteraction="false"
-    android:supportsLaunchVoiceAssistFromKeyguard="false" />
+    android:supportsLaunchVoiceAssistFromKeyguard="true" />

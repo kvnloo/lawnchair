@@ -119,8 +119,21 @@ public final class Z0LiveService extends Service {
     }
     public static void noteInactive(Context context) { Z0LiveGestureChannel.visible(context, false); }
     public static boolean standbyEnabled() { return current != null && current.standby; }
+    /** True when the owner has opted into always-on Standby / gesture commands. */
+    public static boolean gesturesOptedIn(Context context) {
+        return context.getSharedPreferences("z0live_gestures", MODE_PRIVATE).getBoolean("enabled", false);
+    }
     /** A call is live in this process; its gesture channel heartbeats presence and claims commands. */
     static boolean callRunning() { Z0LiveService service = current; return service != null && service.running; }
+    /** Called only by Z0LiveAssistantService.onReady() when ROLE_ASSISTANT + mic + owner opt-in all hold. */
+    static void ensureStandbyFromAssistant(Context context) {
+        if (!Z0LiveAssistantService.mayStart(context) || !gesturesOptedIn(context) || standbyEnabled() || callRunning()) return;
+        try {
+            context.startForegroundService(new Intent(context, Z0LiveService.class).setAction(READY));
+        } catch (RuntimeException ignored) {
+            // OEM boot/background FGS denial is non-fatal: Z0LiveAssistantService's gesture channel remains active.
+        }
+    }
     public static void standby(Activity activity) {
         if (activity.isFinishing() || activity.isDestroyed()
                 || activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
@@ -212,7 +225,11 @@ public final class Z0LiveService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (READY.equals(action) || intent.getBooleanExtra("assistant_gesture", false)) {
+        boolean preserveStandby = Z0LiveAlwaysOnPolicy.shouldPreserveStandbyAfterCall(
+                standby,
+                gesturesOptedIn(this),
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED);
+        if (READY.equals(action) || intent.getBooleanExtra("assistant_gesture", false) || preserveStandby) {
             standby = true;
             if (gestures == null) { gestures = new Z0LiveGestureChannel(this); gestures.start(); }
         }
