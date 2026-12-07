@@ -51,7 +51,9 @@ javac --release 17 --add-modules jdk.httpserver -encoding UTF-8 -cp "$classpath"
   "$root/tools/zer0/Z0LiveMultiAgentContractTest.java" \
   "$root/tools/zer0/Z0LiveInboxDeliveryTest.java" \
   "$root/z0live/core/src/app/lawnchair/zer0/voice/z0live/Z0LiveCommands.java" \
-  "$root/tools/zer0/Z0LiveCommandsTest.java"
+  "$root/tools/zer0/Z0LiveCommandsTest.java" \
+  "$root/z0live/core/src/app/lawnchair/zer0/voice/z0live/Z0LiveAlwaysOnPolicy.java" \
+  "$root/tools/zer0/Z0LiveAlwaysOnPolicyTest.java"
 java --add-modules jdk.httpserver -cp "$classpath" app.lawnchair.zer0.voice.z0live.Z0LiveMultiAgentContractTest
 java -cp "$classpath" app.lawnchair.zer0.voice.z0live.Z0LiveInboxDeliveryTest
 java -cp "$classpath" app.lawnchair.zer0.voice.z0live.Z0LiveSpeechGateTest
@@ -62,6 +64,7 @@ java --add-modules jdk.httpserver -cp "$classpath" app.lawnchair.zer0.voice.z0li
 java -cp "$classpath" app.lawnchair.zer0.voice.z0live.Z0LiveTelemetryTest
 java --add-modules jdk.httpserver -cp "$classpath" app.lawnchair.zer0.voice.z0live.Z0LiveBackendContractTest
 java -cp "$classpath" app.lawnchair.zer0.voice.z0live.Z0LiveCommandsTest
+java -cp "$classpath" app.lawnchair.zer0.voice.z0live.Z0LiveAlwaysOnPolicyTest
 
 # Recents: launch flags compile against android.jar (Intent constants inline), then run on the plain JVM.
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android/sdk}}"
