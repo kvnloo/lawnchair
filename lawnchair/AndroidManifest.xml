@@ -53,6 +53,8 @@
     <queries>
         <package android:name="com.tailscale.ipn" />
         <package android:name="com.noop.whoop.debug" />
+        <!-- z0-phone-controls control plane (cert-pinned ContentProvider bridge). -->
+        <package android:name="com.z0.phoneutils" />
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <intent>
             <action android:name="android.speech.RecognitionService" />

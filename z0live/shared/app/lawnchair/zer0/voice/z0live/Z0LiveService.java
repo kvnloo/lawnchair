@@ -350,7 +350,7 @@ public final class Z0LiveService extends Service {
                 long head = backend.inboxHead();
                 store.setInboxCursor(activePairing, Math.max(Math.max(0, inboxCursor), head));
                 JSONObject context = object("app", getPackageName(), "screen", "z0live voice");
-                JSONArray phoneTools = Z0LivePhoneTools.schemas(this);
+                JSONArray phoneTools = Z0LivePhoneTools.unifiedSchemas(this);
                 Z0LiveTransport transport = store.transport();
                 Z0LiveProtocol.Session session = backend.session(context, phoneTools, transport.offerBidi());
                 brokerSessionToEnd = session.sessionId;
