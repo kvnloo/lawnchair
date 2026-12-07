@@ -85,11 +85,41 @@ object Z0LivePhoneTools {
 
     /** Accessibility tools wait for the app's own events: run them off the main thread. */
     @JvmStatic
-    fun blocking(name: String): Boolean = name == "phone_navigation" || name == "phone_ui_tree" || name == "phone_do" || name == "phone_act"
+    fun blocking(name: String): Boolean = name == "phone_navigation" || name == "phone_ui_tree" || name == "phone_do" || name == "phone_act" ||
+        // Control-plane tools are binder calls into z0-phone-controls that wait for landed readbacks.
+        name in bridged
+
+    @Volatile
+    private var bridged: Set<String> = emptySet()
+
+    /**
+     * The one phone catalog z0live sees: Lawnchair's tools plus the z0-phone-controls control
+     * plane. Names are unique; where both define a tool the control plane wins (it reads back
+     * landed), and Lawnchair's version is the fallback whenever the control plane is absent.
+     */
+    @JvmStatic
+    fun unifiedSchemas(context: Context): JSONArray {
+        val control = Z0PhoneControlBridge.schemas(context)
+        bridged = (0 until control.length()).map { control.getJSONObject(it).getString("name") }.toSet()
+        return merge(schemas(context), control)
+    }
+
+    /** Pure merge (unit-tested): native tools minus the names the control plane defines, then the control plane's. */
+    @JvmStatic
+    fun merge(native: JSONArray, control: JSONArray): JSONArray {
+        val controlNames = (0 until control.length()).map { control.getJSONObject(it).getString("name") }.toSet()
+        val out = JSONArray()
+        for (i in 0 until native.length()) {
+            val tool = native.getJSONObject(i)
+            if (tool.getString("name") !in controlNames) out.put(tool)
+        }
+        for (i in 0 until control.length()) out.put(control.getJSONObject(i))
+        return out
+    }
 
     @JvmStatic
-    fun supports(context: Context, name: String): Boolean = (0 until schemas(context).length()).any {
-        schemas(context).getJSONObject(it).getString("name") == name
+    fun supports(context: Context, name: String): Boolean = unifiedSchemas(context).let { tools ->
+        (0 until tools.length()).any { tools.getJSONObject(it).getString("name") == name }
     }
 
     private fun string(args: JSONObject, key: String, empty: Boolean = false): String {
@@ -130,7 +160,10 @@ object Z0LivePhoneTools {
 
     /** Must execute on the main thread, including Android's public activity-launch APIs. */
     @JvmStatic
-    fun execute(context: Context, name: String, args: JSONObject): JSONObject = try {
+    fun execute(context: Context, name: String, args: JSONObject): JSONObject = if (Z0PhoneControlBridge.handles(context, name)) {
+        // The control plane validates strictly itself and answers with structured JSON.
+        Z0PhoneControlBridge.execute(context, name, args)
+    } else try {
         require(supports(context, name)) { "Tool not declared or no longer available" }
         val schema = schemas(context).let { array -> (0 until array.length()).map { array.getJSONObject(it) }.first { it.getString("name") == name } }
         val parameters = schema.getJSONObject("parameters")
