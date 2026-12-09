@@ -67,6 +67,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 
+import app.lawnchair.util.FolderLabelColorKt;
+
 public class FolderPagedView extends PagedView<PageIndicatorDots> implements ClipPathView {
 
     private static final String TAG = "FolderPagedView";
@@ -360,6 +362,9 @@ public class FolderPagedView extends PagedView<PageIndicatorDots> implements Cli
                 } else {
                     ((BubbleTextView) icon).applyFromItemInfoWithIcon((ItemInfoWithIcon) item);
                 }
+                // Recycled views keep their old color, so always reset it.
+                ((BubbleTextView) icon).setTextColor(
+                        FolderLabelColorKt.resolveFolderLabelColor(getContext()));
             }
         }
 
