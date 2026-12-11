@@ -22,6 +22,7 @@ import android.os.Process
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.dx.mockito.inline.extended.ExtendedMockito.spyOn
+import com.android.launcher3.BubbleTextView
 import com.android.launcher3.LauncherAppState
 import com.android.launcher3.LauncherPrefs
 import com.android.launcher3.LauncherSettings.Favorites.DESKTOP_ICON_FLAG
@@ -263,6 +264,35 @@ class PreviewItemManagerTest {
         callbackCaptor.firstValue.reapplyItemInfo(folderItems[3])
         assertThat(drawingParams.drawable).isNotInstanceOf(PlaceHolderIconDrawable::class.java)
         assertThat(drawingParams.drawable).isInstanceOf(FastBitmapDrawable::class.java)
+    }
+
+    @Test
+    fun `createFirstItemAnimation with no preview items returns null instead of throwing`() {
+        assertThat(previewItemManager.createFirstItemAnimation(false, null)).isNull()
+        assertThat(previewItemManager.createFirstItemAnimation(true, Runnable {})).isNull()
+    }
+
+    @Test
+    fun `performDestroyAnimation with no preview items still runs completion callback`() {
+        var completed = false
+
+        folderIcon.performDestroyAnimation { completed = true }
+
+        assertThat(completed).isTrue()
+    }
+
+    @Test
+    fun `createFirstItemAnimation with preview items returns an animation`() {
+        TestUtil.runOnExecutorSync(Executors.MAIN_EXECUTOR) {
+            previewItemManager.prepareCreateAnimation(
+                BubbleTextView(ActivityContextWrapper(context)).apply {
+                    applyFromWorkspaceItem(folderItems[0])
+                }
+            )
+            previewItemManager.updatePreviewItems(false)
+        }
+
+        assertThat(previewItemManager.createFirstItemAnimation(false, null)).isNotNull()
     }
 
     private fun profileFlagOp(type: Int) =

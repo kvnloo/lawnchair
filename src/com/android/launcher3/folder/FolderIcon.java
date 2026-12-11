@@ -321,8 +321,11 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
         getFolder().addFolderContent(destInfo);
         // This will animate the first item from it's position as an icon into its
         // position as the first item in the preview
-        mPreviewItemManager.createFirstItemAnimation(false /* reverse */, null)
-                .start();
+        FolderPreviewItemAnim anim =
+                mPreviewItemManager.createFirstItemAnimation(false /* reverse */, null);
+        if (anim != null) {
+            anim.start();
+        }
 
         // This will animate the dragView (srcView) into the new folder
         onDrop(srcInfo, d, dstRect, scaleRelativeToDragLayer, 1,
@@ -331,8 +334,14 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
 
     public void performDestroyAnimation(Runnable onCompleteRunnable) {
         // This will animate the final item in the preview to be full size.
-        mPreviewItemManager.createFirstItemAnimation(true /* reverse */, onCompleteRunnable)
-                .start();
+        FolderPreviewItemAnim anim =
+                mPreviewItemManager.createFirstItemAnimation(true /* reverse */, onCompleteRunnable);
+        if (anim != null) {
+            anim.start();
+        } else if (onCompleteRunnable != null) {
+            // Nothing to animate; still let the caller finish destroying the folder.
+            onCompleteRunnable.run();
+        }
     }
 
     public void onDragExit() {

@@ -36,6 +36,7 @@ import android.util.Log;
 import android.view.View;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 
 import com.android.launcher3.BubbleTextView;
@@ -96,13 +97,19 @@ public class PreviewItemManager {
      * @param reverse If true, animates the final item in the preview to be full
      *                size. If false,
      *                animates the first item to its position in the preview.
+     * @return the animation, or null if the preview has no items yet (nothing to animate).
      */
+    @Nullable
     public FolderPreviewItemAnim createFirstItemAnimation(final boolean reverse,
             final Runnable onCompleteRunnable) {
+        if (mFirstPageParams.isEmpty()) {
+            return null;
+        }
+        PreviewItemDrawingParams first = mFirstPageParams.get(0);
         return reverse
-                ? new FolderPreviewItemAnim(this, mFirstPageParams.get(0), 0, 2, -1, -1,
+                ? new FolderPreviewItemAnim(this, first, 0, 2, -1, -1,
                         FINAL_ITEM_ANIMATION_DURATION, onCompleteRunnable)
-                : new FolderPreviewItemAnim(this, mFirstPageParams.get(0), -1, -1, 0, 2,
+                : new FolderPreviewItemAnim(this, first, -1, -1, 0, 2,
                         INITIAL_ITEM_ANIMATION_DURATION, onCompleteRunnable);
     }
 
